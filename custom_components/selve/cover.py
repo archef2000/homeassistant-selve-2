@@ -9,7 +9,10 @@ from homeassistant.components.cover import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.helpers.update_coordinator import (
+    CoordinatorEntity,
+    DataUpdateCoordinator,
+)
 
 from . import SelveConfigEntry
 from .const import DOMAIN
@@ -41,6 +44,8 @@ async def async_setup_entry(
                 entities.append(SelveCover(api, coordinator, entry.entry_id, dev))
         elif dev["type"] == "IV":
             entities.append(SelveCover(api, coordinator, entry.entry_id, dev))
+        elif is_motor_group(dev):
+            entities.append(SelveGroupCover(coordinator, dev))
     async_add_entities(entities)
 
 
@@ -156,3 +161,92 @@ class SelveCover(CoverEntity):
             attributes["timeout"] = bool(attrs.get("timeout"))
             attributes["flags"] = attrs.get("flags")
         return attributes
+
+
+def is_motor_group(dev):
+    return (
+        dev.get("type") == "SGROUP"
+        and dev.get("sys") == "CM"
+        and str(dev.get("deviceType")) in ("02", "2")
+    )
+
+
+def members_of(states, sid):
+    """The gateway concatenates two-digit group IDs, including overlaps."""
+    for dev in states.values():
+        groups = dev.get("group")
+        if (
+            dev["type"] == "CM"
+            and dev["deviceType"] == "00"
+            and dev["eType"] in MOTOR_ETYPES
+            and isinstance(groups, str)
+            and len(groups) % 2 == 0
+            and sid in (groups[i : i + 2] for i in range(0, len(groups), 2))
+        ):
+            yield dev
+
+
+class SelveGroupCover(CoordinatorEntity, CoverEntity):
+    """A native Commeo motor group. Group state comes only from receivers."""
+
+    _attr_supported_features = (
+        CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.STOP
+    )
+
+    def __init__(self, coordinator, dev):
+        super().__init__(coordinator)
+        self._sid = dev["sid"]
+        self._attr_unique_id = f"{DOMAIN}_group_{self._sid}"
+        self._attr_name = dev.get("name") or f"Group {self._sid}"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, self._sid)})
+        self._members = {d["sid"] for d in members_of(coordinator.data, self._sid)}
+
+    @property
+    def available(self):
+        return super().available and is_motor_group(
+            self.coordinator.data.get(self._sid, {})
+        )
+
+    @property
+    def extra_state_attributes(self):
+        members = list(members_of(self.coordinator.data, self._sid))
+        # Never infer complete closure when a previously seen receiver drops out.
+        ids = {d["sid"] for d in members} | self._members
+        known = [
+            d["state"]["position"]
+            for d in members
+            if isinstance(d["state"].get("position"), int)
+            and not d["state"].get("timeout")
+            and not d["state"].get("run_state")
+            and not (d["state"].get("parsed_flags") or {}).get("timeout")
+        ]
+        return {
+            "sid": self._sid,
+            "member_sids": sorted(ids),
+            "member_count": len(ids),
+            "closed_count": known.count(100),
+            "unknown_count": len(ids) - len(known),
+        }
+
+    @property
+    def is_closed(self):
+        a = self.extra_state_attributes
+        if a["closed_count"] + a["unknown_count"] < a["member_count"]:
+            return False
+        if not a["member_count"] or a["unknown_count"]:
+            return None
+        return True
+
+    async def _send(self, command):
+        await self.hass.async_add_executor_job(
+            self.coordinator.api.send_command, self._sid, command
+        )
+
+    async def async_open_cover(self, **kwargs):
+        await self._send("moveUp")
+
+    async def async_close_cover(self, **kwargs):
+        await self._send("moveDown")
+
+    async def async_stop_cover(self, **kwargs):
+        await self._send("stop")

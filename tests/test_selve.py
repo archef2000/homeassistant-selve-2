@@ -212,3 +212,71 @@ async def test_reauth(hass, enable_custom_integrations, client):
         await hass.async_block_till_done()
     assert result["reason"] == "reauth_successful"
     assert entry.data == {**DATA, "password": "replacement"}
+
+
+async def test_native_groups(hass, enable_custom_integrations):
+    import base64
+
+    group = {
+        "type": "SGROUP",
+        "sid": "08",
+        "sys": "CM",
+        "deviceType": "02",
+        "name": base64.b64encode(b"Downstairs").decode(),
+        "adr": "00000008",
+    }
+    receivers = [
+        dict(DEVICE, group="0708"),
+        dict(DEVICE, sid="02", group="08", name="Room"),
+        dict(DEVICE, sid="03", group="1080", name="Other"),
+    ]
+    data = [
+        *receivers,
+        group,
+        dict(group, sid="07", deviceType="01"),
+        dict(group, sid="06", sys="IV"),
+    ]
+    entry = MockConfigEntry(domain="selve", data=DATA, version=1, minor_version=2)
+    entry.add_to_hass(hass)
+    with (
+        patch.object(SelveHomeServer, "get_server_info", return_value=INFO),
+        patch.object(SelveHomeServer, "request_cmd", return_value=data),
+        patch.object(SelveHomeServer, "send_command") as send,
+        patch.object(SelveCoordinator, "listen", new_callable=AsyncMock),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert len(hass.states.async_all("cover")) == 4
+        entity = "cover.downstairs"
+
+        def state():
+            return hass.states.get(entity)
+
+        assert state().state == "open"
+        assert state().attributes["member_sids"] == ["01", "02"]
+        for service, cmd in [
+            ("close_cover", "moveDown"),
+            ("stop_cover", "stop"),
+            ("open_cover", "moveUp"),
+        ]:
+            await hass.services.async_call(
+                "cover", service, {"entity_id": entity}, blocking=True
+            )
+            send.assert_called_once_with("08", cmd)
+            send.reset_mock()
+        coord = entry.runtime_data
+        for sid in ("01", "02"):
+            coord.receive(
+                b"STA:" + json.dumps({"sid": sid, "state": {"position": 100}}).encode()
+            )
+        assert state().state == "closed"
+        coord.receive(b'STA:{"sid":"02","state":{"timeout":1}}')
+        assert state().state == "unknown"
+        assert state().attributes["closed_count"] == 1
+        del coord.data["02"]
+        coord.async_update_listeners()
+        assert state().state == "unknown"
+        del coord.data["08"]
+        coord.async_update_listeners()
+        assert state().state == "unavailable"
+        assert await hass.config_entries.async_unload(entry.entry_id)

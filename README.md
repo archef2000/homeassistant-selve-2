@@ -7,6 +7,19 @@ Information from https://www.selve.de/service-downloads/software/
 ## Available entities
 ![Entities](entities.png)
 
+### Native Commeo shutter groups
+
+Motor groups defined on the server appear as additional covers. Open, close
+and stop each send one command to the gateway group ID. No scene import or
+individual command loop is involved. A receiver can belong to multiple groups.
+Avoid targeting both a group and its members in the same automation.
+
+The attributes `member_sids`, `member_count`, `closed_count` and `unknown_count`
+summarize the receiver reports. The group is closed only when all known
+members report a fully closed position. Movement, timeout or missing feedback
+can leave the state unknown. Reload the integration after changing membership.
+A group has no position slider. Switch groups and Iveo groups are excluded.
+
 ## Installation
 
 Copy `custom_components/selve` into your Home Assistant configuration directory under

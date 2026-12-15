@@ -1,5 +1,6 @@
 from functools import cached_property
-from typing import Any, Literal, cast, override
+from typing import Any, cast, override
+
 from homeassistant.components.cover import (
     CoverEntity,
     CoverEntityFeature,
@@ -8,13 +9,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
-from homeassistant.config_entries import ConfigEntry
 
-from .const import DOMAIN, DATA_API, DATA_SERVER_INFO
+from . import SelveConfigEntry
+from .const import DOMAIN
 from .server import (
-    DataStoreDict,
-    SeleveHomeServer,
     SelveCommeoState,
+    SelveHomeServer,
     SelveIveoState,
     SelveStates,
 )
@@ -25,17 +25,11 @@ MOTOR_ETYPES = {0, 1, 2, 3, 4, 5, 6, 7}
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: SelveConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ):
-    data = cast(DataStoreDict, hass.data[DOMAIN][entry.entry_id])
-    api: SeleveHomeServer = data[DATA_API]
-    coordinator = data["coordinator"]
-    server_info = data[DATA_SERVER_INFO]
-    parent_identifier: tuple[Literal["selve"], str] = (
-        DOMAIN,
-        f"server_{server_info['mac']}",
-    )
+    coordinator = entry.runtime_data
+    api = coordinator.api
     states = coordinator.data
 
     entities: list[CoverEntity] = []
@@ -43,13 +37,9 @@ async def async_setup_entry(
         if dev["type"] == "CM" and dev["deviceType"] == "00":
             eTypeCode = dev["eType"]
             if eTypeCode in MOTOR_ETYPES:
-                entities.append(
-                    SelveCover(api, coordinator, entry.entry_id, dev, parent_identifier)
-                )
+                entities.append(SelveCover(api, coordinator, entry.entry_id, dev))
         elif dev["type"] == "IV":
-            entities.append(
-                SelveCover(api, coordinator, entry.entry_id, dev, parent_identifier)
-            )
+            entities.append(SelveCover(api, coordinator, entry.entry_id, dev))
     async_add_entities(entities)
 
 
@@ -58,20 +48,19 @@ class SelveCover(CoverEntity):
 
     def __init__(
         self,
-        api: SeleveHomeServer,
+        api: SelveHomeServer,
         coordinator: DataUpdateCoordinator[SelveStates],
         entry_id: str,
         dev: SelveCommeoState | SelveIveoState,
-        parent_identifier: tuple[str, str],
     ):
         self.coordinator: DataUpdateCoordinator[SelveStates] = coordinator
-        self.api: SeleveHomeServer = api
+        self.api: SelveHomeServer = api
+        self._sid = dev["sid"]
         self._dev: SelveCommeoState | SelveIveoState = dev
         self._attr_unique_id: str | None = f"{DOMAIN}_{dev['sid']}"
         self._attr_name: str | None = dev.get("name") or f"Receiver {dev['sid']}"
         self._attr_device_info: DeviceInfo | None = {
             "identifiers": {(DOMAIN, dev["sid"])},
-            "via_device": parent_identifier,
         }
         if dev["type"] == "CM":
             self._attr_supported_features: CoverEntityFeature | None = (  # pyright: ignore[reportRedeclaration]
@@ -91,7 +80,7 @@ class SelveCover(CoverEntity):
     def current_cover_position(self) -> int | None:
         if self._dev["type"] != "CM":
             return None
-        if self._dev["state"]["position"] == "-":
+        if self._dev["state"].get("position", "-") == "-":
             return None
         return 100 - int(self._dev["state"]["position"])
 
@@ -110,6 +99,12 @@ class SelveCover(CoverEntity):
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(
             self.coordinator.async_add_listener(self._handle_coordinator_update)
+        )
+
+    @property
+    def available(self) -> bool:
+        return (
+            self.coordinator.last_update_success and self._sid in self.coordinator.data
         )
 
     def _handle_coordinator_update(self) -> None:
@@ -152,9 +147,9 @@ class SelveCover(CoverEntity):
     def extra_state_attributes(self) -> dict[str, Any] | None:  # pyright: ignore[reportExplicitAny]
         attributes: dict[str, Any] = {}  # pyright: ignore[reportExplicitAny]
         attributes["sid"] = self._dev["sid"]
-        attributes["adr"] = self._dev["adr"]
+        attributes["adr"] = self._dev.get("adr")
         if self._dev["type"] == "CM":
             attrs = self._dev["state"]
-            attributes["timeout"] = bool(attrs["timeout"])
-            attributes["flags"] = self._dev["state"]["flags"]
+            attributes["timeout"] = bool(attrs.get("timeout"))
+            attributes["flags"] = attrs.get("flags")
         return attributes

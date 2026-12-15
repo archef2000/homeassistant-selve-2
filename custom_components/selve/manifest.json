@@ -4,13 +4,13 @@
   ],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://github.com/archef2000/homeassistant-selve-2",
+  "documentation": "https://github.com/Wuschl0815/homeassistant-selve-2",
   "domain": "selve",
+  "integration_type": "hub",
   "iot_class": "local_polling",
   "name": "Selve Home Server 2",
-  "brand": "Selve",
   "requirements": [
     "ftfy==6.2.3"
   ],
-  "version": "1.1.6"
+  "version": "1.2.0"
 }

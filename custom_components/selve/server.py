@@ -1,12 +1,12 @@
-from asyncio import Task
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
-import requests
-from typing import Any, Literal, TypeAlias, TypedDict, cast
-from enum import IntEnum
 import base64
+import json
 import logging
-from ftfy import fix_encoding
+from enum import IntEnum
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from typing import Any, Literal, TypeAlias, TypedDict, cast
+from urllib.parse import urlencode, urlsplit
 
+from ftfy import fix_encoding
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -307,7 +307,11 @@ def parseCommeoRawFlags(
     raw_flags = raw_state.get("flags", "-")
     if raw_flags == "-":
         return None
-    if len(raw_flags) != 4:
+    if (
+        not isinstance(raw_flags, str)
+        or len(raw_flags) != 4
+        or any(c not in "0123456789abcdefABCDEF" for c in raw_flags)
+    ):
         raise ValueError("Flags string must be 4 hex digits")
     flags = int(raw_flags, 16)
     parsed_flags: SelveCommeoDeviceFlags = {
@@ -327,62 +331,105 @@ def parseCommeoRawFlags(
 
 
 def parseCommeoRawState(raw_state: SelveRawCommeoState) -> SelveCommeoState:
+    if not isinstance(raw_state.get("deviceType"), str):
+        raise TypeError("Missing device type")
     eType = int(raw_state["eType"])
+    values = dict(raw_state["state"])
+    if raw_state["deviceType"] == "00" and 0 <= eType <= 7:
+        position = values.get("position", "-")
+        if position != "-":
+            if type(position) not in (str, int) or not 0 <= int(position) <= 100:
+                raise ValueError("Invalid position")
+            values["position"] = int(position)
     state: SelveCommeoState = {
         **raw_state,
-        "name": fix_mojibake(raw_state.get("name")),
+        "name": fix_mojibake(raw_state.get("name", "")),
         "eType": eType,
         "state": {
-            **raw_state["state"],
+            **values,
             "parsed_flags": parseCommeoRawFlags(raw_state["state"]),
         },
     }
     return state
 
 
-class SeleveHomeServer:
-    def __init__(self, host: str, password: str):
-        if not (host.startswith("https://") or host.startswith("http://")):
-            host = f"http://{host}"
-        self.host: str = host
-        self.password: str = password
+class SelveError(Exception):
+    """Failure safe to surface to the user."""
 
-    def request(self, method: str, path: str, data: Any | None = None):  # pyright: ignore[reportExplicitAny]
-        url = f"{self.host}{path}"
-        url += f"?auth={self.password}"
-        response = requests.request(method, url, json=data)
-        return response
+
+class InvalidAuth(SelveError):
+    """The gateway rejected authentication."""
+
+
+class SelveHomeServer:
+    def __init__(self, host: str, password: str):
+        try:
+            url = urlsplit(host if "://" in host else f"http://{host}")
+            if (
+                url.scheme not in ("http", "https")
+                or not url.hostname
+                or url.username is not None
+                or url.path not in ("", "/")
+                or url.query
+                or url.fragment
+                or url.port == 0
+                or any(c.isspace() for c in host)
+            ):
+                raise ValueError
+            self.hostname = url.hostname
+            self.port = url.port
+            self.secure = url.scheme == "https"
+        except ValueError:
+            raise SelveError("Invalid host") from None
+        self._password = password
+
+    def request(self, method, path, data=None, *, params=None):
+        # No proxy, redirects, automatic retries or request URL logging.
+        connection = HTTPSConnection if self.secure else HTTPConnection
+        client = connection(self.hostname, self.port, timeout=10)
+        query = urlencode({**(params or {}), "auth": self._password})
+        try:
+            client.request(
+                method,
+                f"{path}?{query}",
+                body=json.dumps(data) if data is not None else None,
+                headers={"Content-Type": "application/json"}
+                if data is not None
+                else {},
+            )
+            response = client.getresponse()
+            if response.status in (401, 403):
+                raise InvalidAuth("Access denied")
+            if response.status != 200:
+                raise SelveError(f"Gateway returned HTTP {response.status}")
+            result = json.loads(response.read())
+        except (OSError, HTTPException, ValueError, RecursionError):
+            raise SelveError("Gateway unavailable or invalid response") from None
+        finally:
+            client.close()
+        if isinstance(result, dict):
+            error = result.get("XC_ERR")
+            if isinstance(error, dict) and str(error.get("code")) in ("000007", "7"):
+                raise InvalidAuth("Access denied")
+            if error is None and "XC_SUC" in result:
+                return result["XC_SUC"]
+        raise SelveError("Gateway rejected request")
 
     def get_server_info(self) -> ServerInfo:
-        response = self.request("GET", "/info")
-        if response.status_code == 200 and "XC_SUC" in response.json():
-            data = cast(ServerInfo, response.json()["XC_SUC"])
-            return {**data, "name": fix_mojibake(data.get("name", ""))}
-        else:
-            raise ValueError(
-                f"Failed to get server info: {response.status_code} {response.text}"
+        data = self.request("GET", "/info")
+        if (
+            not isinstance(data, dict)
+            or not all(
+                isinstance(data.get(k), str) and data[k].strip()
+                for k in ("mac", "mhv", "mfv")
             )
+            or not isinstance(data.get("name", ""), str)
+        ):
+            raise SelveError("Incomplete gateway information")
+        return {**data, "name": fix_mojibake(data.get("name", ""))}
 
     def request_cmd(self, params: dict[str, str]):
-        params["auth"] = self.password
-        url = "/cmd?auth=" + self.password
-        url += "&" + "&".join(f"{k}={v}" for k, v in params.items())
-        response = self.request("GET", url)
-        if response.status_code == 200:
-            if len(response.text) == 0:
-                raise ValueError("Empty response")
-            try:
-                json_data = response.json()
-            except Exception as e:
-                _LOGGER.error(
-                    'Failed to parse response: %s response: "%s"', e, response.text
-                )
-                return None
-            if "XC_SUC" in json_data:
-                return json_data["XC_SUC"]
-            raise ValueError(
-                f'Failed to execute command: {response.status_code} "{response.text}"'
-            )
+        return self.request("GET", "/cmd", params=params)
 
     def get_all(self):
         return self.request_cmd({"XC_FNC": "GetAll"})
@@ -393,31 +440,38 @@ class SeleveHomeServer:
             SelveRawStates | None,
             self.request_cmd({"XC_FNC": "GetStates", "config": "1"}),
         )
-        if data is None:
-            return None
+        if not isinstance(data, list):
+            raise SelveError("Invalid state list")
         states: SelveStates = {}
         for state in data:
-            if state["type"] == "CM":
-                try:
-                    states[state["sid"]] = parseCommeoRawState(state)
-                except Exception as e:
-                    _LOGGER.error(
-                        "Failed to parse Commeo state for sid %s: %s raw=%s",
-                        state["sid"],
-                        e,
-                        state,
+            try:
+                kind = state["type"]
+                if kind not in ("CM", "IV", "SGROUP"):
+                    continue
+                sid = state["sid"]
+                if not isinstance(sid, str) or not sid:
+                    raise ValueError
+                if kind == "CM":
+                    states[sid] = parseCommeoRawState(state)
+                elif kind == "IV":
+                    if state.get("state") not in ("open", "closed"):
+                        raise ValueError
+                    states[sid] = state
+                else:
+                    state["name"] = (
+                        base64.b64decode(state["name"])
+                        .decode("utf-8", errors="replace")
+                        .strip()
                     )
-            elif state["type"] == "IV":
-                states[state["sid"]] = state
-            elif state["type"] == "SGROUP":
-                state["name"] = (
-                    base64.b64decode(state["name"])
-                    .decode("utf-8", errors="replace")
-                    .strip()
-                )
-                states[state["sid"]] = state
-            elif state["type"] != "EVENT":
-                _LOGGER.debug("Unknown state type: %s raw=%s", state["type"], state)
+                    states[sid] = state
+            except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+                _LOGGER.warning("Skipping malformed Selve device")
+        if (
+            data
+            and not states
+            and any(not isinstance(d, dict) or d.get("type") != "EVENT" for d in data)
+        ):
+            raise SelveError("No readable devices")
         return states
 
     def get_config(self, type: str, adr: str):
@@ -426,7 +480,7 @@ class SeleveHomeServer:
         if data:
             return data
         else:
-            raise Exception(f"Failed to get config for address {adr}")
+            raise SelveError("No device configuration")
 
     def get_commeo_config(self, adr: str):
         """Get the configuration of a Commeo device by its RF address."""
@@ -443,23 +497,4 @@ class SeleveHomeServer:
         }
         if value is not None:
             data["data"]["value"] = value
-        response = self.request("POST", "/cmd", data)
-        return response
-
-
-class UDPState(TypedDict):
-    """Represents the UDP state update for a device."""
-
-    state: dict[str, SelveRawCommeoDeviceState]
-    ts: float
-
-
-class DataStoreDict(TypedDict):
-    """TypedDict for data stored in hass.data."""
-
-    api: SeleveHomeServer
-    server_info: ServerInfo
-    devices: SelveStates | None
-    udp_last: dict[str, UDPState]
-    coordinator: DataUpdateCoordinator[SelveStates]
-    udp_task: Task[None] | None
+        return self.request("POST", "/cmd", data)

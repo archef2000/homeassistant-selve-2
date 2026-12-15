@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Selve Home Server 2",
-        "description": "Enter connection info",
+        "description": "Use a dedicated password. HTTP transmits it in clear text in the URL.",
         "data": {
           "host": "Host (ip or hostname)",
           "password": "Password"
@@ -11,18 +11,26 @@
       },
       "name": {
         "title": "Server Name",
-        "description": "Provide a name for your server (suggested: {suggestion})",
+        "description": "Model {model} · Firmware {firmware}",
         "data": {
           "server_name": "Server Name",
           "disable_polling": "Disable polling of state after startup (use UDP updates only)"
         }
+      },
+      "reauth_confirm": {
+        "title": "Update password",
+        "data": {
+          "password": "Password"
+        }
       }
     },
     "error": {
-      "cannot_connect": "Failed to connect"
+      "cannot_connect": "Failed to connect",
+      "invalid_auth": "Access denied"
     },
     "abort": {
-      "already_configured": "Server already configured"
+      "already_configured": "Server already configured",
+      "reauth_successful": "Password updated"
     }
   },
   "options": {

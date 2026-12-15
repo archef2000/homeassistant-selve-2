@@ -1,0 +1,47 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Selve Home Server 2",
+        "description": "Verwende ein eigenes Passwort. HTTP überträgt es unverschlüsselt in der URL.",
+        "data": {
+          "host": "IP-Adresse oder Hostname",
+          "password": "Passwort"
+        }
+      },
+      "name": {
+        "title": "Servername",
+        "description": "Modell {model} · Firmware {firmware}",
+        "data": {
+          "server_name": "Servername",
+          "disable_polling": "Nach dem Start nur UDP-Meldungen verwenden"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Passwort aktualisieren",
+        "data": {
+          "password": "Passwort"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Verbindung fehlgeschlagen oder ungültige Antwort",
+      "invalid_auth": "Zugriff verweigert"
+    },
+    "abort": {
+      "already_configured": "Server bereits eingerichtet",
+      "reauth_successful": "Passwort aktualisiert"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Selve-Optionen",
+        "description": "Regelmäßige Abfragen einstellen",
+        "data": {
+          "disable_polling": "Nach dem Start nur UDP-Meldungen verwenden"
+        }
+      }
+    }
+  }
+}

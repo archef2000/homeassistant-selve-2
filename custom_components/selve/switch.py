@@ -3,34 +3,28 @@ from __future__ import annotations
 from functools import cached_property
 from typing import cast, override
 
-from requests import Response
-
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .const import DOMAIN, DATA_API, DATA_SERVER_INFO
+from . import SelveConfigEntry
+from .const import DOMAIN
 from .server import (
-    DataStoreDict,
-    SeleveHomeServer,
     SelveCommeoState,
+    SelveHomeServer,
     SelveStates,
 )
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: SelveConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    data = cast(DataStoreDict, hass.data[DOMAIN][entry.entry_id])
-    api: SeleveHomeServer = data[DATA_API]
-    coordinator = data["coordinator"]
-    server_info = data[DATA_SERVER_INFO]
-    parent_identifier: tuple[str, str] = (DOMAIN, f"server_{server_info['mac']}")
+    coordinator = entry.runtime_data
+    api = coordinator.api
 
     entities: list[SwitchEntity] = []
     for dev in coordinator.data.values():
@@ -38,9 +32,7 @@ async def async_setup_entry(
             continue
         if dev["deviceType"] != "00":
             continue
-        entities.append(
-            SelveAutomaticModeSwitch(api, coordinator, dev, parent_identifier)
-        )
+        entities.append(SelveAutomaticModeSwitch(api, coordinator, dev))
 
     async_add_entities(entities)
 
@@ -48,12 +40,11 @@ async def async_setup_entry(
 class SelveAutomaticModeSwitch(SwitchEntity):
     def __init__(
         self,
-        api: SeleveHomeServer,
+        api: SelveHomeServer,
         coordinator: DataUpdateCoordinator[SelveStates],
         dev: SelveCommeoState,
-        parent_identifier: tuple[str, str],
     ) -> None:
-        self.api: SeleveHomeServer = api
+        self.api: SelveHomeServer = api
         self.coordinator: DataUpdateCoordinator[SelveStates] = coordinator
         self._sid: str = dev["sid"]
         self._attr_device_class: SwitchDeviceClass | None = SwitchDeviceClass.SWITCH
@@ -62,13 +53,18 @@ class SelveAutomaticModeSwitch(SwitchEntity):
         self._attr_name: str | None = f"{device_name} Automatic Mode"
         self._attr_device_info: DeviceInfo | None = DeviceInfo(
             identifiers={(DOMAIN, self._sid)},
-            via_device=parent_identifier,
         )
 
     @override
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(
             self.coordinator.async_add_listener(self._handle_coordinator_update)
+        )
+
+    @property
+    def available(self) -> bool:
+        return (
+            self.coordinator.last_update_success and self._sid in self.coordinator.data
         )
 
     def _handle_coordinator_update(self) -> None:
@@ -90,7 +86,7 @@ class SelveAutomaticModeSwitch(SwitchEntity):
 
     @override
     async def async_turn_on(self, **_kwargs: object) -> None:
-        _response: Response = await self.hass.async_add_executor_job(
+        await self.hass.async_add_executor_job(
             self.api.send_command,
             self._sid,
             "auto",
@@ -98,7 +94,7 @@ class SelveAutomaticModeSwitch(SwitchEntity):
 
     @override
     async def async_turn_off(self, **_kwargs: object) -> None:
-        _response: Response = await self.hass.async_add_executor_job(
+        await self.hass.async_add_executor_job(
             self.api.send_command,
             self._sid,
             "manu",

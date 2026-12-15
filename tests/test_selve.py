@@ -18,7 +18,7 @@ DEVICE = {
     "name": "Office",
     "adr": "01",
     "eType": "5",
-    "state": {"position": 20, "flags": "0000", "timeout": 0},
+    "state": {"position": 20, "flags": "0000", "timeout": 0, "run_state": 0},
 }
 DATA = {"host": "gateway.invalid", "password": "a!&b?# +ü"}
 API = "custom_components.selve.server."

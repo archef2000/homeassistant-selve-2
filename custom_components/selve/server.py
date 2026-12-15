@@ -458,6 +458,7 @@ class SelveHomeServer:
                         raise ValueError
                     states[sid] = state
                 else:
+                    state = state.copy()
                     state["name"] = (
                         base64.b64decode(state["name"])
                         .decode("utf-8", errors="replace")

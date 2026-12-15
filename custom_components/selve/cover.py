@@ -11,20 +11,15 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
-    DataUpdateCoordinator,
 )
 
-from . import SelveConfigEntry
+from . import SelveConfigEntry, SelveCoordinator
 from .const import DOMAIN
+from .feedback import MOTOR_ETYPES, members_of, position, position_issue
 from .server import (
     SelveCommeoState,
-    SelveHomeServer,
     SelveIveoState,
-    SelveStates,
 )
-
-# Motor related eTypes (0..7 plus ROLLER_SHUTTER etc.)
-MOTOR_ETYPES = {0, 1, 2, 3, 4, 5, 6, 7}
 
 
 async def async_setup_entry(
@@ -33,7 +28,6 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ):
     coordinator = entry.runtime_data
-    api = coordinator.api
     states = coordinator.data
 
     entities: list[CoverEntity] = []
@@ -41,9 +35,9 @@ async def async_setup_entry(
         if dev["type"] == "CM" and dev["deviceType"] == "00":
             eTypeCode = dev["eType"]
             if eTypeCode in MOTOR_ETYPES:
-                entities.append(SelveCover(api, coordinator, entry.entry_id, dev))
+                entities.append(SelveCover(coordinator, dev))
         elif dev["type"] == "IV":
-            entities.append(SelveCover(api, coordinator, entry.entry_id, dev))
+            entities.append(SelveCover(coordinator, dev))
         elif is_motor_group(dev):
             entities.append(SelveGroupCover(coordinator, dev))
     async_add_entities(entities)
@@ -54,13 +48,10 @@ class SelveCover(CoverEntity):
 
     def __init__(
         self,
-        api: SelveHomeServer,
-        coordinator: DataUpdateCoordinator[SelveStates],
-        entry_id: str,
+        coordinator: SelveCoordinator,
         dev: SelveCommeoState | SelveIveoState,
     ):
-        self.coordinator: DataUpdateCoordinator[SelveStates] = coordinator
-        self.api: SelveHomeServer = api
+        self.coordinator: SelveCoordinator = coordinator
         self._sid = dev["sid"]
         self._dev: SelveCommeoState | SelveIveoState = dev
         self._attr_unique_id: str | None = f"{DOMAIN}_{dev['sid']}"
@@ -88,15 +79,13 @@ class SelveCover(CoverEntity):
     def current_cover_position(self) -> int | None:
         if self._dev["type"] != "CM":
             return None
-        if self._dev["state"].get("position", "-") == "-":
-            return None
-        return 100 - int(self._dev["state"]["position"])
+        return position(self._dev["state"])
 
     @cached_property
     def is_closed(self) -> bool | None:
         if self._dev["type"] == "IV":
             state = self._dev["state"]
-            return state == "closed"
+            return state == "closed" if state in ("closed", "open") else None
         pos = self.current_cover_position
         if pos is None:
             return None
@@ -126,29 +115,21 @@ class SelveCover(CoverEntity):
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:  # pyright: ignore[reportAny, reportExplicitAny]
-        _ = await self.hass.async_add_executor_job(
-            self.api.send_command, self._dev["sid"], "moveUp"
-        )
+        _ = await self.coordinator.send_command(self._dev["sid"], "moveUp")
 
     @override
     async def async_close_cover(self, **kwargs: Any) -> None:  # pyright: ignore[reportAny, reportExplicitAny]
-        _ = await self.hass.async_add_executor_job(
-            self.api.send_command, self._dev["sid"], "moveDown"
-        )
+        _ = await self.coordinator.send_command(self._dev["sid"], "moveDown")
 
     @override
     async def async_stop_cover(self, **kwargs: Any) -> None:  # pyright: ignore[reportExplicitAny, reportAny]
-        _ = await self.hass.async_add_executor_job(
-            self.api.send_command, self._dev["sid"], "stop"
-        )
+        _ = await self.coordinator.send_command(self._dev["sid"], "stop")
 
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:  # pyright: ignore[reportExplicitAny, reportAny]
         raw_position = cast(int, kwargs.get("position", 0))
         pos = 100 - raw_position
-        _ = await self.hass.async_add_executor_job(
-            self.api.send_command, self._dev["sid"], "moveTo", pos
-        )
+        _ = await self.coordinator.send_command(self._dev["sid"], "moveTo", pos)
 
     @cached_property
     @override
@@ -160,6 +141,7 @@ class SelveCover(CoverEntity):
             attrs = self._dev["state"]
             attributes["timeout"] = bool(attrs.get("timeout"))
             attributes["flags"] = attrs.get("flags")
+            attributes["position_issue"] = position_issue(attrs)
         return attributes
 
 
@@ -169,21 +151,6 @@ def is_motor_group(dev):
         and dev.get("sys") == "CM"
         and str(dev.get("deviceType")) in ("02", "2")
     )
-
-
-def members_of(states, sid):
-    """The gateway concatenates two-digit group IDs, including overlaps."""
-    for dev in states.values():
-        groups = dev.get("group")
-        if (
-            dev["type"] == "CM"
-            and dev["deviceType"] == "00"
-            and dev["eType"] in MOTOR_ETYPES
-            and isinstance(groups, str)
-            and len(groups) % 2 == 0
-            and sid in (groups[i : i + 2] for i in range(0, len(groups), 2))
-        ):
-            yield dev
 
 
 class SelveGroupCover(CoordinatorEntity, CoverEntity):
@@ -201,6 +168,12 @@ class SelveGroupCover(CoordinatorEntity, CoverEntity):
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, self._sid)})
         self._members = {d["sid"] for d in members_of(coordinator.data, self._sid)}
 
+    def _handle_coordinator_update(self):
+        self._members.update(
+            d["sid"] for d in members_of(self.coordinator.data, self._sid)
+        )
+        super()._handle_coordinator_update()
+
     @property
     def available(self):
         return super().available and is_motor_group(
@@ -212,19 +185,12 @@ class SelveGroupCover(CoordinatorEntity, CoverEntity):
         members = list(members_of(self.coordinator.data, self._sid))
         # Never infer complete closure when a previously seen receiver drops out.
         ids = {d["sid"] for d in members} | self._members
-        known = [
-            d["state"]["position"]
-            for d in members
-            if isinstance(d["state"].get("position"), int)
-            and not d["state"].get("timeout")
-            and not d["state"].get("run_state")
-            and not (d["state"].get("parsed_flags") or {}).get("timeout")
-        ]
+        known = [v for d in members if (v := position(d["state"])) is not None]
         return {
             "sid": self._sid,
             "member_sids": sorted(ids),
             "member_count": len(ids),
-            "closed_count": known.count(100),
+            "closed_count": known.count(0),
             "unknown_count": len(ids) - len(known),
         }
 
@@ -238,9 +204,7 @@ class SelveGroupCover(CoordinatorEntity, CoverEntity):
         return True
 
     async def _send(self, command):
-        await self.hass.async_add_executor_job(
-            self.coordinator.api.send_command, self._sid, command
-        )
+        await self.coordinator.send_command(self._sid, command)
 
     async def async_open_cover(self, **kwargs):
         await self._send("moveUp")

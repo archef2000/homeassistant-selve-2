@@ -38,7 +38,12 @@ async def run():
                         "name": "Test",
                         "adr": "00",
                         "eType": "5",
-                        "state": {"position": 10, "flags": "0000", "timeout": 0},
+                        "state": {
+                            "position": 10,
+                            "flags": "0000",
+                            "timeout": 0,
+                            "run_state": 0,
+                        },
                     }
                 ],
             ),

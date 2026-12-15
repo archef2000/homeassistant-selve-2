@@ -194,8 +194,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: SelveConfigEntry) -> boo
         identifiers={parent},
         manufacturer="Selve",
         name=entry.data.get(CONF_NAME) or entry.title,
-        model=f"Home Server 2 ({info['mhv']})",
-        sw_version=info["mfv"],
+        model=f"Home Server 2 ({info.get('hwv') or info['mhv']})",
+        sw_version=info.get("msv") or info["mfv"],
     )
     for sid, device in coordinator.data.items():
         model = "Iveo Receiver" if device["type"] == "IV" else "Device Group"

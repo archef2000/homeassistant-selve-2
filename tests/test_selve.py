@@ -20,7 +20,7 @@ DEVICE = {
     "eType": "5",
     "state": {"position": 20, "flags": "0000", "timeout": 0},
 }
-DATA = {"host": "gateway.invalid", "password": "a&b?# +ü"}
+DATA = {"host": "gateway.invalid", "password": "a!&b?# +ü"}
 API = "custom_components.selve.server."
 
 
@@ -41,6 +41,7 @@ def test_request(client):
     states = SelveHomeServer(**DATA).get_states()
     assert states["01"]["eType"] == 5
     url = client.request.call_args.args[1]
+    assert "a!" in url
     assert parse_qs(urlsplit(url).query) == {
         "auth": [DATA["password"]],
         "config": ["1"],
@@ -110,7 +111,11 @@ async def test_lifecycle(hass, enable_custom_integrations, disabled):
     )
     entry.add_to_hass(hass)
     with (
-        patch.object(SelveHomeServer, "get_server_info", return_value=INFO),
+        patch.object(
+            SelveHomeServer,
+            "get_server_info",
+            return_value={**INFO, "msv": "2.0", "hwv": "X2"},
+        ),
         patch.object(SelveHomeServer, "request_cmd", return_value=[DEVICE]) as poll,
         patch.object(SelveCoordinator, "listen", new_callable=AsyncMock),
     ):
@@ -122,7 +127,8 @@ async def test_lifecycle(hass, enable_custom_integrations, disabled):
         server = dr.async_get(hass).async_get_device_by_identifier(
             ("selve", "server_" + INFO["mac"]), entry.entry_id
         )
-        assert server.sw_version == "1.0"
+        assert server.sw_version == "2.0"
+        assert server.model == "Home Server 2 (X2)"
         coord.receive(b'STA:{"sid":"01","state":{"flags":"0002"}}')
         coord.receive(b'EVT:{"sid":"01","state":{"position":30}}')
         assert coord.data["01"]["state"]["parsed_flags"]["overload"]

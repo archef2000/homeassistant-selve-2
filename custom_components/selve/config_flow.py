@@ -65,8 +65,8 @@ class SelveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="name",
             description_placeholders={
-                "model": self.info["mhv"],
-                "firmware": self.info["mfv"],
+                "model": self.info.get("hwv") or self.info["mhv"],
+                "firmware": self.info.get("msv") or self.info["mfv"],
             },
             data_schema=vol.Schema(
                 {

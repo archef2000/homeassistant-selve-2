@@ -2,6 +2,7 @@ from functools import cached_property
 from typing import Any, cast, override
 
 from homeassistant.components.cover import (
+    CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
 )
@@ -63,6 +64,8 @@ class SelveCover(CoverEntity):
             "identifiers": {(DOMAIN, dev["sid"])},
         }
         if dev["type"] == "CM":
+            if dev["eType"] == 5:
+                self._attr_device_class = CoverDeviceClass.SHUTTER
             self._attr_supported_features: CoverEntityFeature | None = (  # pyright: ignore[reportRedeclaration]
                 CoverEntityFeature.OPEN
                 | CoverEntityFeature.CLOSE

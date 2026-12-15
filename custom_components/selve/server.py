@@ -387,7 +387,7 @@ class SelveHomeServer:
         # No proxy, redirects, automatic retries or request URL logging.
         connection = HTTPSConnection if self.secure else HTTPConnection
         client = connection(self.hostname, self.port, timeout=10)
-        query = urlencode({**(params or {}), "auth": self._password})
+        query = urlencode({**(params or {}), "auth": self._password}, safe="!")
         try:
             client.request(
                 method,

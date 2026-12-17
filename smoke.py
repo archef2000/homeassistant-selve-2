@@ -25,7 +25,12 @@ async def run():
             patch.object(
                 SelveHomeServer,
                 "get_server_info",
-                return_value={"mac": "test", "mhv": "X", "mfv": "1", "name": "Test"},
+                return_value={
+                    "mac": "00:00:00:00:00:01",
+                    "mhv": "X",
+                    "mfv": "1",
+                    "name": "Test",
+                },
             ),
             patch.object(
                 SelveHomeServer,
@@ -47,12 +52,16 @@ async def run():
                     }
                 ],
             ),
+            patch(
+                "custom_components.selve.recovery.neighbors",
+                return_value={"192.168.10.11": {"00:00:00:00:00:01"}},
+            ),
             patch.object(SelveCoordinator, "listen"),
         ):
             form = await flow.async_init(
                 "selve",
                 context={"source": "user"},
-                data={"host": "example.invalid", "password": "dummy"},
+                data={"host": "192.168.10.11", "password": "dummy"},
             )
             assert form["step_id"] == "name"
             result = await flow.async_configure(form["flow_id"], {})
@@ -62,6 +71,21 @@ async def run():
             assert (
                 hass.states.async_all("cover")[0].attributes["current_position"] == 90
             )
+            from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
+
+            assert entry.data["lan_mac"] == "00:00:00:00:00:01"
+            with patch("custom_components.selve.recovery.neighbors", return_value={}):
+                await flow.async_init(
+                    entry.domain,
+                    context={"source": "dhcp"},
+                    data=DhcpServiceInfo(
+                        ip="192.168.10.21",
+                        hostname="gateway",
+                        macaddress="000000000001",
+                    ),
+                )
+                await hass.async_block_till_done()
+                assert entry.runtime_data.api.hostname == "192.168.10.21"
             assert await hass.config_entries.async_unload(entry.entry_id)
             print("PASS")
         await hass.async_stop(force=True)

@@ -51,3 +51,24 @@ On Python 3.14 install `requirements-test.txt` in a virtual environment and run
 For a separate smoke test, install `homeassistant==2026.12.2` and `ftfy==6.2.3`
 in another environment and run `python smoke.py` from the repository root.
 Both use simulated devices. The smoke test uses a temporary configuration directory.
+
+
+## Automatic IP address recovery
+
+When using a private IPv4 address on the same LAN, the integration remembers
+the gateway MAC after a successful connection if the Linux ARP table confirms
+it. Let the integration connect once after upgrading. A DHCP reservation is
+still recommended.
+
+Home Assistant DHCP discovery can report a new address for the registered
+gateway. On setup or polling failure, the integration also checks the local
+ARP table. Recovery requires one unambiguous candidate, a matching TCP
+peer MAC before sending credentials, matching SELVE server information
+and a successful, nonempty receiver list. It keeps the protocol and port,
+updates the existing entry and reconnects. Motor commands are never replayed.
+
+Discovery can take time until the host learns the new address. With polling
+disabled, recovery relies on DHCP notifications or a reload. Hostnames,
+routed networks, IPv6 and hosts without a readable /proc/net/arp need DNS
+or manual configuration. A MAC check helps avoid accidental address reuse.
+It does not authenticate a device against spoofing or encrypt HTTP.

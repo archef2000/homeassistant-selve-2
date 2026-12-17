@@ -1,16 +1,21 @@
 {
+  "domain": "selve",
+  "name": "Selve Home Server 2",
   "codeowners": [
     "@archef2000"
   ],
   "config_flow": true,
   "dependencies": [],
+  "dhcp": [
+    {
+      "registered_devices": true
+    }
+  ],
   "documentation": "https://github.com/Wuschl0815/homeassistant-selve-2",
-  "domain": "selve",
   "integration_type": "hub",
   "iot_class": "local_polling",
-  "name": "Selve Home Server 2",
   "requirements": [
     "ftfy==6.2.3"
   ],
-  "version": "1.3.1"
+  "version": "1.3.2"
 }

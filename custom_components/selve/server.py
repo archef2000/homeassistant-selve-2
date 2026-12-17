@@ -361,6 +361,24 @@ class InvalidAuth(SelveError):
     """The gateway rejected authentication."""
 
 
+def neighbors():
+    """Only complete ARP entries. Ambiguous peers must fail closed."""
+    table = {}
+    try:
+        with open("/proc/net/arp", encoding="ascii") as rows:
+            for line in rows:
+                fields = line.split()
+                if (
+                    len(fields) >= 6
+                    and fields[2].startswith("0x")
+                    and int(fields[2], 16) & 2
+                ):
+                    table.setdefault(fields[0], set()).add(fields[3].lower())
+    except (OSError, ValueError):
+        return {}
+    return table
+
+
 class SelveHomeServer:
     def __init__(self, host: str, password: str):
         try:
@@ -382,6 +400,7 @@ class SelveHomeServer:
         except ValueError:
             raise SelveError("Invalid host") from None
         self._password = password
+        self.expected_mac = None
 
     def request(self, method, path, data=None, *, params=None):
         # No proxy, redirects, automatic retries or request URL logging.
@@ -389,6 +408,11 @@ class SelveHomeServer:
         client = connection(self.hostname, self.port, timeout=10)
         query = urlencode({**(params or {}), "auth": self._password}, safe="!")
         try:
+            if self.expected_mac:
+                client.connect()
+                peer = client.sock.getpeername()[0]
+                if neighbors().get(peer) != {self.expected_mac}:
+                    raise SelveError("Gateway address conflict or missing LAN neighbor")
             client.request(
                 method,
                 f"{path}?{query}",

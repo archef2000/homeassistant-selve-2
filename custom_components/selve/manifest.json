@@ -11,7 +11,7 @@
       "registered_devices": true
     }
   ],
-  "documentation": "https://github.com/Wuschl0815/homeassistant-selve-2",
+  "documentation": "https://github.com/archef2000/homeassistant-selve-2",
   "integration_type": "hub",
   "iot_class": "local_polling",
   "requirements": [

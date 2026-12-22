@@ -22,10 +22,14 @@ A group has no position slider. Switch groups and Iveo groups are excluded.
 
 ## Installation
 
-Copy `custom_components/selve` into your Home Assistant configuration directory under
-`custom_components/`. Replace any old `selve-2` copy instead of loading both.
-The domain remains `selve`. After a planned restart, add **Selve Home Server 2**
-under Settings → Devices & services.
+Please follow [this guide](https://www.hacs.xyz/docs/faq/custom_repositories/) to add this repo as a custom repository to your Home Assistant Hacs installation.
+
+For a manual installation, copy `custom_components/selve` into your Home Assistant
+configuration directory under `custom_components/`. Remove any old
+`custom_components/selve-2` copy instead of loading both. The domain remains
+`selve`, so existing entries, devices and entities are kept.
+
+After a restart, add **Selve Home Server 2** under Settings → Devices & services.
 
 Enter a hostname or IP address, optionally with a port. Use an explicit
 `https://` URL for a TLS endpoint with a trusted certificate. Bare hosts use HTTP.
